@@ -1,9 +1,10 @@
 import asyncio
+import json
 from datetime import datetime
 
 from aiohttp import ClientSession
 from aiogram import Bot
-from aiogram.methods import AnswerCallbackQuery, DeleteMessage, SendVideo
+from aiogram.methods import AnswerCallbackQuery, DeleteMessage, GetMe, SendVideo
 from aiogram.types import CallbackQuery, Chat, Message, Update, User, Video
 
 from bot import __main__ as app, downloader as dl
@@ -39,7 +40,7 @@ def press(kind="720", user=5):
 
 
 def cfg(users=()):
-    return Config("1:test", frozenset(users), None, 49, 3600, 1, None)
+    return Config("1:test", frozenset(users), None, 49, 3600, 1, None, None)
 
 
 def names(bot):
@@ -116,6 +117,13 @@ def test_health():
             await runner.cleanup()
 
     assert asyncio.run(run()) == (200, "ok")
+
+
+def test_get_me_without_new_fields():
+    me = {"id": 11, "is_bot": True, "first_name": "Y", "can_join_groups": True}
+    reply = app.CompatSession().check_response(Bot("1:test"), GetMe(), 200, json.dumps({"ok": True, "result": me}))
+    assert reply.result.id == 11 and reply.result.is_bot and reply.result.can_join_groups
+    assert reply.result.has_main_web_app is False
 
 
 def test_blocked_server_message():

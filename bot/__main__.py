@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import os
 import tempfile
@@ -9,6 +10,7 @@ from aiogram import Bot, Dispatcher, F
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.telegram import TelegramAPIServer
 from aiogram.filters import CommandStart
+from aiogram.methods import GetMe
 from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from aiohttp import web
 from yt_dlp.utils import DownloadError
@@ -17,6 +19,23 @@ from . import config, downloader as dl
 
 log = logging.getLogger("bot")
 HELP = "👋 YouTube havolasini yuboring, video yoki audiosini qaytaraman.\n🚫 Reklama yo'q, majburiy obuna yo'q."
+
+
+class CompatSession(AiohttpSession):
+    """Telegram'ga mos boshqa serverlar getMe da yangi maydonlarni bermasligi mumkin, aiogram esa ularsiz ishga tushmaydi."""
+
+    def check_response(self, bot, method, status_code, content):
+        if isinstance(method, GetMe):
+            try:
+                data = json.loads(content)
+            except ValueError:
+                data = None
+            if isinstance(data, dict) and isinstance(data.get("result"), dict):
+                for name, field in GetMe.__returning__.model_fields.items():
+                    if field.is_required() and field.annotation is bool:
+                        data["result"].setdefault(name, False)
+                content = json.dumps(data)
+        return super().check_response(bot, method, status_code, content)
 
 
 def keyboard(video_id: str) -> InlineKeyboardMarkup:
@@ -145,8 +164,11 @@ async def serve_health(port: int) -> web.AppRunner:
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = config.load()
-    api = {"api": TelegramAPIServer.from_base(cfg.api_url)} if cfg.api_url else {}
-    bot = Bot(cfg.token, session=AiohttpSession(timeout=1800, **api))
+    if cfg.api_url:
+        session = CompatSession(timeout=1800, api=TelegramAPIServer.from_base(cfg.api_url))
+    else:
+        session = AiohttpSession(timeout=1800)
+    bot = Bot(cfg.token, session=session)
     port = os.getenv("PORT")
     runner = await serve_health(int(port)) if port else None
     try:
