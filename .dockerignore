@@ -1,0 +1,7 @@
+.git
+.github
+.env
+cookies*.txt
+tests
+**/__pycache__
+.venv

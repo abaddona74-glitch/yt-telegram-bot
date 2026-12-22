@@ -1,0 +1,21 @@
+services:
+  bot:
+    build: .
+    restart: unless-stopped
+    init: true
+    env_file: .env
+
+  # 50 MB dan katta fayllar uchun: docker compose --profile big up -d
+  telegram-api:
+    image: aiogram/telegram-bot-api:latest
+    profiles: [big]
+    restart: unless-stopped
+    environment:
+      TELEGRAM_API_ID: ${TELEGRAM_API_ID:-}
+      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:-}
+      TELEGRAM_LOCAL: "1"
+    volumes:
+      - telegram-api:/var/lib/telegram-bot-api
+
+volumes:
+  telegram-api:

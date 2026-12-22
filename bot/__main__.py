@@ -1,0 +1,137 @@
+import asyncio
+import logging
+import tempfile
+from collections import OrderedDict
+from pathlib import Path
+
+from aiogram import Bot, Dispatcher, F
+from aiogram.client.session.aiohttp import AiohttpSession
+from aiogram.client.telegram import TelegramAPIServer
+from aiogram.filters import CommandStart
+from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from yt_dlp.utils import DownloadError
+
+from . import config, downloader as dl
+
+log = logging.getLogger("bot")
+HELP = "👋 YouTube havolasini yuboring, video yoki audiosini qaytaraman.\n🚫 Reklama yo'q, majburiy obuna yo'q."
+
+
+def keyboard(video_id: str) -> InlineKeyboardMarkup:
+    def button(text: str, kind: str) -> InlineKeyboardButton:
+        return InlineKeyboardButton(text=text, callback_data=f"dl:{kind}:{video_id}")
+
+    video = [button(f"🎬 {q}p", q) for q in dl.QUALITIES]
+    return InlineKeyboardMarkup(
+        inline_keyboard=[video[:2], video[2:], [button("🎵 Audio", dl.AUDIO)]]
+    )
+
+
+def explain(error: DownloadError) -> str:
+    text = str(error).lower()
+    if "not a bot" in text or "429" in text:
+        return "🤖 YouTube server IP'sini vaqtincha cheklagan. Bot egasi cookies sozlashi kerak."
+    if "private" in text or "unavailable" in text or "removed" in text:
+        return "🔒 Video yopiq yoki o'chirilgan."
+    if "confirm your age" in text:
+        return "🔞 Video yosh cheklovi bilan himoyalangan."
+    return "⚠️ Yuklab bo'lmadi. Birozdan keyin qayta urinib ko'ring."
+
+
+def build(cfg: config.Config) -> Dispatcher:
+    dp = Dispatcher()
+    slots = asyncio.Semaphore(cfg.workers)
+    busy: set[int] = set()
+    cache: OrderedDict[str, str] = OrderedDict()  # "kind:id" -> Telegram file_id
+
+    if cfg.allowed_users:
+        allowed = F.from_user.id.in_(cfg.allowed_users)
+        dp.message.filter(allowed)
+        dp.callback_query.filter(allowed)
+
+    @dp.message(CommandStart())
+    async def start(message: Message) -> None:
+        await message.answer(HELP)
+
+    @dp.message(F.text)
+    async def link(message: Message) -> None:
+        video_id = dl.find_video_id(message.text)
+        if video_id:
+            await message.reply("Formatni tanlang 👇", reply_markup=keyboard(video_id))
+        elif message.chat.type == "private":
+            await message.answer("🔗 Bu YouTube video havolasi emas.")
+
+    async def send(message: Message, kind: str, file, media: dl.Media | None = None) -> Message:
+        extra = {}
+        if media:
+            extra = {"duration": media.duration}
+            if kind == dl.AUDIO:
+                extra |= {"title": media.title, "performer": media.author}
+            else:
+                extra |= {"width": media.width, "height": media.height, "caption": media.title[:1000]}
+        if kind == dl.AUDIO:
+            return await message.answer_audio(file, **extra)
+        return await message.answer_video(file, supports_streaming=True, **extra)
+
+    @dp.callback_query(F.data.regexp(r"^dl:(audio|360|480|720|1080):[\w-]{11}$"))
+    async def choose(query: CallbackQuery) -> None:
+        message = query.message
+        if not isinstance(message, Message):
+            await query.answer("Xabar eskirgan, havolani qayta yuboring.")
+            return
+        _, kind, video_id = query.data.split(":")
+        key, user = f"{kind}:{video_id}", query.from_user.id
+        if key in cache:
+            await query.answer()
+            cache.move_to_end(key)
+            await send(message, kind, cache[key])
+            return
+        if user in busy:
+            await query.answer("⏳ Avvalgi yuklash tugasin.", show_alert=True)
+            return
+
+        busy.add(user)
+        try:
+            await query.answer()
+            status = await message.answer("⏳ Yuklanmoqda...")
+            try:
+                async with slots:
+                    with tempfile.TemporaryDirectory(prefix="ytbot-") as tmp:
+                        media = await asyncio.to_thread(
+                            dl.download, video_id, kind, Path(tmp),
+                            max_mb=cfg.max_mb, max_duration=cfg.max_duration, cookies=cfg.cookies,
+                        )
+                        await status.edit_text("📤 Yuborilmoqda...")
+                        name = f"{media.title[:80]}{media.path.suffix}".replace("/", "-")
+                        sent = await send(message, kind, FSInputFile(media.path, filename=name), media)
+            except dl.UserError as error:
+                await status.edit_text(str(error))
+            except DownloadError as error:
+                log.warning("yt-dlp %s: %s", key, error)
+                await status.edit_text(explain(error))
+            except Exception:
+                log.exception("Kutilmagan xato: %s", key)
+                await status.edit_text("⚠️ Xatolik yuz berdi, qayta urinib ko'ring.")
+            else:
+                file = sent.audio or sent.video
+                if file:
+                    cache[key] = file.file_id
+                    if len(cache) > 1000:
+                        cache.popitem(last=False)
+                await status.delete()
+        finally:
+            busy.discard(user)
+
+    return dp
+
+
+async def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    cfg = config.load()
+    api = {"api": TelegramAPIServer.from_base(cfg.api_url)} if cfg.api_url else {}
+    bot = Bot(cfg.token, session=AiohttpSession(timeout=1800, **api))
+    await build(cfg).start_polling(bot, polling_timeout=30)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
