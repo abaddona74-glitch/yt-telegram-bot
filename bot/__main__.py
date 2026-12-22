@@ -3,12 +3,15 @@ import json
 import logging
 import os
 import tempfile
-from collections import OrderedDict
+import time
+from collections import Counter, OrderedDict
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.telegram import TelegramAPIServer
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import CommandStart
 from aiogram.methods import GetMe
 from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message
@@ -59,11 +62,32 @@ def explain(error: DownloadError) -> str:
     return "⚠️ Yuklab bo'lmadi. Birozdan keyin qayta urinib ko'ring."
 
 
+def today() -> date:
+    return datetime.now(timezone(timedelta(hours=5))).date()  # Toshkent vaqti
+
+
+class DailyLimit:
+    """Har kishining bugungi muvaffaqiyatli yuklashlari. Xotirada turadi: bot qayta yonsa, noldan boshlanadi."""
+
+    def __init__(self, limit: int, unlimited: frozenset[int]) -> None:
+        self.limit, self.unlimited = limit, unlimited
+        self.day, self.used = today(), Counter()
+
+    def reached(self, user: int) -> bool:
+        if self.day != today():
+            self.day, self.used = today(), Counter()
+        return self.limit > 0 and user not in self.unlimited and self.used[user] >= self.limit
+
+    def add(self, user: int) -> None:
+        self.used[user] += 1
+
+
 def build(cfg: config.Config) -> Dispatcher:
     dp = Dispatcher()
     slots = asyncio.Semaphore(cfg.workers)
-    busy: set[int] = set()
-    cache: OrderedDict[str, str] = OrderedDict()  # "kind:id" -> Telegram file_id
+    busy: set[int] = set()  # yuklayotgan va navbatda turganlar
+    daily = DailyLimit(cfg.daily_limit, cfg.unlimited_users)
+    cache: OrderedDict[str, tuple[str, float]] = OrderedDict()  # "kind:id" -> (file_id, oxirgi yuborilgan vaqti)
 
     if cfg.allowed_users:
         allowed = F.from_user.id.in_(cfg.allowed_users)
@@ -102,13 +126,30 @@ def build(cfg: config.Config) -> Dispatcher:
             return
         _, kind, video_id = query.data.split(":")
         key, user = f"{kind}:{video_id}", query.from_user.id
-        if key in cache:
-            await query.answer()
-            cache.move_to_end(key)
-            await send(message, kind, cache[key])
-            return
+        file_id, used_at = cache.get(key, ("", 0.0))
+        if file_id and cfg.cache_hours and time.time() - used_at > cfg.cache_hours * 3600:
+            del cache[key]  # server bu faylni tez orada o'chiradi
+            file_id = ""
+        if file_id:
+            try:
+                await send(message, kind, file_id)
+            except TelegramBadRequest:
+                cache.pop(key, None)  # fayl serverda qolmagan: qaytadan yuklaymiz
+            else:
+                await query.answer()
+                cache[key] = (file_id, time.time())
+                cache.move_to_end(key)
+                return
         if user in busy:
             await query.answer("⏳ Avvalgi yuklash tugasin.", show_alert=True)
+            return
+        if daily.reached(user):
+            await query.answer(
+                f"📊 Bugungi limit tugadi ({cfg.daily_limit} ta). Ertaga yana urinib ko'ring.", show_alert=True
+            )
+            return
+        if len(busy) >= cfg.workers + cfg.max_queue:
+            await query.answer("🚦 Navbat to'la, birozdan keyin urinib ko'ring.", show_alert=True)
             return
 
         busy.add(user)
@@ -135,9 +176,10 @@ def build(cfg: config.Config) -> Dispatcher:
                 log.exception("Kutilmagan xato: %s", key)
                 await status.edit_text("⚠️ Xatolik yuz berdi, qayta urinib ko'ring.")
             else:
+                daily.add(user)
                 file = sent.audio or sent.video
                 if file:
-                    cache[key] = file.file_id
+                    cache[key] = (file.file_id, time.time())
                     if len(cache) > 1000:
                         cache.popitem(last=False)
                 await status.delete()

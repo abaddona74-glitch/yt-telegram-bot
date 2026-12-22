@@ -1,9 +1,12 @@
 import asyncio
 import json
-from datetime import datetime
+import threading
+from dataclasses import replace
+from datetime import date, datetime
 
 from aiohttp import ClientSession
 from aiogram import Bot
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.methods import AnswerCallbackQuery, DeleteMessage, GetMe, SendVideo
 from aiogram.types import CallbackQuery, Chat, Message, Update, User, Video
 
@@ -66,7 +69,7 @@ def test_download_then_cache(monkeypatch):
 
     bot = asyncio.run(run())
     assert names(bot).count("SendVideo") == 2 and len(seen) == 1
-    assert bot.calls[-1].video == "FID"
+    assert [c for c in bot.calls if isinstance(c, SendVideo)][-1].video == "FID"
     assert not seen[0].exists()
 
 
@@ -117,6 +120,97 @@ def test_health():
             await runner.cleanup()
 
     assert asyncio.run(run()) == (200, "ok")
+
+
+def media(folder):
+    path = folder / "a.mp4"
+    path.write_bytes(b"x")
+    return dl.Media(path, "T", "A", 1, 1, 1)
+
+
+def alerts(bot):
+    return [c.text for c in bot.calls if isinstance(c, AnswerCallbackQuery) and c.show_alert]
+
+
+def test_daily_limit(monkeypatch):
+    fail = [True]
+
+    def fake(video_id, kind, folder, **kw):
+        if fail:
+            fail.pop()
+            raise dl.UserError("xato")
+        return media(folder)
+
+    monkeypatch.setattr(dl, "download", fake)
+
+    async def run():
+        bot, dp = FakeBot(), app.build(replace(cfg(), daily_limit=2, unlimited_users=frozenset({7})))
+        sent = []
+        # Xato sanalmaydi; keshdan kelgani (oxirgi 360) limitdan keyin ham ishlaydi.
+        for kind, user in [("360", 5), ("360", 5), ("480", 5), ("720", 5), ("360", 5), ("720", 7), ("1080", 7), ("audio", 7)]:
+            before = names(bot).count("SendVideo") + names(bot).count("SendAudio")
+            await dp.feed_update(bot, press(kind, user))
+            sent.append(names(bot).count("SendVideo") + names(bot).count("SendAudio") - before)
+        blocked = len(alerts(bot))
+        monkeypatch.setattr(app, "today", lambda: date(2999, 1, 1))
+        await dp.feed_update(bot, press("1080", 5))
+        return sent, blocked, len(alerts(bot))
+
+    assert asyncio.run(run()) == ([0, 1, 1, 0, 1, 1, 1, 1], 1, 1)
+
+
+def test_cached_file_expires_or_is_gone(monkeypatch):
+    seen = []
+
+    def fake(video_id, kind, folder, **kw):
+        seen.append(kind)
+        return media(folder)
+
+    monkeypatch.setattr(dl, "download", fake)
+
+    class GoneBot(FakeBot):
+        async def __call__(self, method, request_timeout=None):
+            if isinstance(method, SendVideo) and method.video == "FID" and self.gone:
+                raise TelegramBadRequest(method=method, message="wrong file_id")
+            return await super().__call__(method, request_timeout)
+
+    async def run():
+        bot, dp = GoneBot(), app.build(replace(cfg(), cache_hours=23))
+        bot.gone, counts = False, []
+        now = [1000.0]
+        monkeypatch.setattr(app.time, "time", lambda: now[0])
+        for later, gone in [(0, False), (22, False), (22, False), (24, False), (1, True)]:
+            now[0] += later * 3600
+            bot.gone = gone
+            await dp.feed_update(bot, press())
+            counts.append(len(seen))
+        return counts, names(bot).count("SendVideo")
+
+    # yuklandi, keshdan, keshdan (muddat yangilangan), eskirgan, o'chirilgan
+    assert asyncio.run(run()) == ([1, 1, 1, 2, 3], 5)
+
+
+def test_queue_limit(monkeypatch):
+    gate = threading.Event()
+
+    def fake(video_id, kind, folder, **kw):
+        gate.wait(5)
+        return media(folder)
+
+    monkeypatch.setattr(dl, "download", fake)
+
+    async def run():
+        bot, dp = FakeBot(), app.build(replace(cfg(), max_queue=1))
+        tasks = [asyncio.create_task(dp.feed_update(bot, press(user=u))) for u in (1, 2)]
+        await asyncio.sleep(0.1)
+        await dp.feed_update(bot, press(user=3))
+        full = alerts(bot)
+        gate.set()
+        await asyncio.gather(*tasks)
+        return full, names(bot).count("SendVideo")
+
+    full, sent = asyncio.run(run())
+    assert len(full) == 1 and "Navbat" in full[0] and sent == 2
 
 
 def test_get_me_without_new_fields():
