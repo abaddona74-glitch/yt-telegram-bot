@@ -15,6 +15,13 @@ docker compose logs -f bot
 
 Domen, port yoki webhook kerak emas (long polling).
 
+## Render'da tekin ishga tushirish
+
+1. [Render](https://dashboard.render.com/blueprints) → **New Blueprint Instance** → shu repo. `BOT_TOKEN` va `ALLOWED_USERS` ni so'raydi.
+2. Uptime monitor (UptimeRobot, cron-job.org) har 5 daqiqada `https://<nom>.onrender.com/healthz` ga so'rov yuborsin, aks holda servis 15 daqiqada uxlaydi.
+
+Tekin tarif: 512 MB RAM, 0.1 CPU, oyiga 750 soat (bitta servisga yetadi) va 5 GB chiquvchi trafik. Bir token bilan ikki joyda bot yurgizmang: Telegram `Conflict` xatosini beradi.
+
 ## 50 MB dan katta fayllar
 
 Oddiy Bot API 50 MB gacha fayl yuboradi. 2 GB gacha oshirish uchun [my.telegram.org](https://my.telegram.org) dan `api_id` va `api_hash` oling, `.env` dagi `TELEGRAM_*` qatorlarini oching va:

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 import tempfile
 from collections import OrderedDict
 from pathlib import Path
@@ -9,6 +10,7 @@ from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.telegram import TelegramAPIServer
 from aiogram.filters import CommandStart
 from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiohttp import web
 from yt_dlp.utils import DownloadError
 
 from . import config, downloader as dl
@@ -125,12 +127,32 @@ def build(cfg: config.Config) -> Dispatcher:
     return dp
 
 
+async def serve_health(port: int) -> web.AppRunner:
+    """Render kabi web-hostinglar ochiq port talab qiladi; uptime monitor ham shu yerga ping qiladi."""
+
+    async def ok(_: web.Request) -> web.Response:
+        return web.Response(text="ok")
+
+    server = web.Application()
+    server.add_routes([web.get("/", ok), web.get("/healthz", ok)])
+    runner = web.AppRunner(server, access_log=None)
+    await runner.setup()
+    await web.TCPSite(runner, "0.0.0.0", port).start()
+    return runner
+
+
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = config.load()
     api = {"api": TelegramAPIServer.from_base(cfg.api_url)} if cfg.api_url else {}
     bot = Bot(cfg.token, session=AiohttpSession(timeout=1800, **api))
-    await build(cfg).start_polling(bot, polling_timeout=30)
+    port = os.getenv("PORT")
+    runner = await serve_health(int(port)) if port else None
+    try:
+        await build(cfg).start_polling(bot, polling_timeout=30)
+    finally:
+        if runner:
+            await runner.cleanup()
 
 
 if __name__ == "__main__":

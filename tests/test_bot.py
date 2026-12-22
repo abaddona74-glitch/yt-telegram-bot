@@ -1,6 +1,7 @@
 import asyncio
 from datetime import datetime
 
+from aiohttp import ClientSession
 from aiogram import Bot
 from aiogram.methods import AnswerCallbackQuery, DeleteMessage, SendVideo
 from aiogram.types import CallbackQuery, Chat, Message, Update, User, Video
@@ -102,3 +103,16 @@ def test_link_shows_keyboard():
 
     buttons = sum(asyncio.run(run()).calls[0].reply_markup.inline_keyboard, [])
     assert len(buttons) == 5 and all(len(b.callback_data) <= 64 for b in buttons)
+
+
+def test_health():
+    async def run():
+        runner = await app.serve_health(0)
+        port = runner.addresses[0][1]
+        try:
+            async with ClientSession() as http, http.get(f"http://127.0.0.1:{port}/healthz") as reply:
+                return reply.status, await reply.text()
+        finally:
+            await runner.cleanup()
+
+    assert asyncio.run(run()) == (200, "ok")
