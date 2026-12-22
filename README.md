@@ -2,6 +2,11 @@
 
 YouTube havolasini yuborasiz, bot video (360p–1080p, MP4) yoki audio (M4A) qaytaradi. Reklama va majburiy obuna yo'q.
 
+- **Bot:** [@tgosender_bot](https://t.me/tgosender_bot)
+- **Render:** https://yt-telegram-bot-kw95.onrender.com ([holat](https://yt-telegram-bot-kw95.onrender.com/healthz))
+
+> ⚠️ Hozircha Render'da yuklash ishlamayapti: YouTube server IP'sini bloklaydi (`Sign in to confirm you're not a bot`).
+
 ## Ishga tushirish
 
 1. [@BotFather](https://t.me/BotFather) → `/newbot` → tokenni oling.
