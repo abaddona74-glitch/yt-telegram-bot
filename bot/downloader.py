@@ -1,6 +1,7 @@
 """yt-dlp ustidagi yupqa qatlam. Funksiyalar bloklaydi: asyncio.to_thread orqali chaqiring."""
 import logging
 import re
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -100,6 +101,12 @@ def download(
     cookies: str | None, proxy: str | None = None,
 ) -> Media:
     limit = max_mb * 1024 * 1024
+    if cookies:
+        # yt-dlp cookiejar'ni yopilganda qayta yozadi; Render Secret File esa read-only,
+        # shu sababli yozib bo'ladigan nusxani har yuklash uchun alohida tmp papkaga ko'chiramiz.
+        writable_cookies = folder / "cookies.txt"
+        shutil.copyfile(cookies, writable_cookies)
+        cookies = str(writable_cookies)
     with YoutubeDL(options(kind, folder, max_mb, cookies, proxy)) as ydl:
         info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
         if info.get("is_live") or info.get("live_status") == "is_upcoming":
