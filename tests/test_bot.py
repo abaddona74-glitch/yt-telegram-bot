@@ -116,3 +116,8 @@ def test_health():
             await runner.cleanup()
 
     assert asyncio.run(run()) == (200, "ok")
+
+
+def test_blocked_server_message():
+    error = app.DownloadError("ERROR: [youtube] x: Failed to extract any player response")
+    assert "YouTube bu serverga" in app.explain(error)

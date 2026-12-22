@@ -1,4 +1,5 @@
 """yt-dlp ustidagi yupqa qatlam. Funksiyalar bloklaydi: asyncio.to_thread orqali chaqiring."""
+import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -6,6 +7,7 @@ from urllib.parse import parse_qs, urlparse
 
 from yt_dlp import YoutubeDL
 
+log = logging.getLogger("yt-dlp")
 AUDIO = "audio"
 QUALITIES = ("360", "480", "720", "1080")
 _ID = re.compile(r"[\w-]{11}", re.ASCII)
@@ -51,7 +53,7 @@ def options(kind: str, folder: Path, max_mb: int, cookies: str | None) -> dict:
         "outtmpl": str(folder / "%(id)s.%(ext)s"),
         "noplaylist": True,
         "quiet": True,
-        "no_warnings": True,
+        "logger": log,  # ogohlantirishlar asl sababni (403, 429...) ko'rsatadi
         "noprogress": True,
         "socket_timeout": 30,
         "retries": 5,

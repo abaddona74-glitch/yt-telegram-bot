@@ -31,8 +31,8 @@ def keyboard(video_id: str) -> InlineKeyboardMarkup:
 
 def explain(error: DownloadError) -> str:
     text = str(error).lower()
-    if "not a bot" in text or "429" in text:
-        return "🤖 YouTube server IP'sini vaqtincha cheklagan. Bot egasi cookies sozlashi kerak."
+    if "not a bot" in text or "429" in text or "player response" in text:
+        return "🤖 YouTube bu serverga javob bermayapti (IP cheklangan bo'lishi mumkin)."
     if "private" in text or "unavailable" in text or "removed" in text:
         return "🔒 Video yopiq yoki o'chirilgan."
     if "confirm your age" in text:
