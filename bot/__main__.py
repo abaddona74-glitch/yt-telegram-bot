@@ -101,7 +101,8 @@ def build(cfg: config.Config) -> Dispatcher:
                     with tempfile.TemporaryDirectory(prefix="ytbot-") as tmp:
                         media = await asyncio.to_thread(
                             dl.download, video_id, kind, Path(tmp),
-                            max_mb=cfg.max_mb, max_duration=cfg.max_duration, cookies=cfg.cookies,
+                            max_mb=cfg.max_mb, max_duration=cfg.max_duration,
+                            cookies=cfg.cookies, proxy=cfg.proxy,
                         )
                         await status.edit_text("📤 Yuborilmoqda...")
                         name = f"{media.title[:80]}{media.path.suffix}".replace("/", "-")

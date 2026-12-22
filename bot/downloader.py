@@ -48,7 +48,7 @@ def find_video_id(text: str) -> str | None:
     return None
 
 
-def options(kind: str, folder: Path, max_mb: int, cookies: str | None) -> dict:
+def options(kind: str, folder: Path, max_mb: int, cookies: str | None, proxy: str | None = None) -> dict:
     opts = {
         "outtmpl": str(folder / "%(id)s.%(ext)s"),
         "noplaylist": True,
@@ -63,6 +63,8 @@ def options(kind: str, folder: Path, max_mb: int, cookies: str | None) -> dict:
     }
     if cookies:
         opts["cookiefile"] = cookies
+    if proxy:
+        opts["proxy"] = proxy
     if kind == AUDIO:
         opts["format"] = "ba[ext=m4a]/ba/b"
         opts["postprocessors"] = [
@@ -94,10 +96,11 @@ def too_big(size: int, max_mb: int) -> UserError:
 
 
 def download(
-    video_id: str, kind: str, folder: Path, *, max_mb: int, max_duration: int, cookies: str | None
+    video_id: str, kind: str, folder: Path, *, max_mb: int, max_duration: int,
+    cookies: str | None, proxy: str | None = None,
 ) -> Media:
     limit = max_mb * 1024 * 1024
-    with YoutubeDL(options(kind, folder, max_mb, cookies)) as ydl:
+    with YoutubeDL(options(kind, folder, max_mb, cookies, proxy)) as ydl:
         info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
         if info.get("is_live") or info.get("live_status") == "is_upcoming":
             raise UserError("🔴 Jonli efir tugagach yuboring.")

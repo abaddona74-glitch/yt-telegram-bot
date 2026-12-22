@@ -11,6 +11,7 @@ class Config:
     max_duration: int
     workers: int
     cookies: str | None
+    proxy: str | None
 
 
 def load() -> Config:
@@ -28,4 +29,5 @@ def load() -> Config:
         max_duration=int(os.getenv("MAX_DURATION_MIN") or 240) * 60,
         workers=int(os.getenv("WORKERS") or 2),
         cookies=os.getenv("COOKIES_FILE", "").strip() or None,
+        proxy=os.getenv("PROXY_URL", "").strip() or None,
     )

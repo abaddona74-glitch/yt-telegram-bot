@@ -37,7 +37,9 @@ docker compose --profile big up -d --build
 
 ## Muammolar
 
-- **"YouTube server IP'sini cheklagan"**: data-markaz IP'larida (masalan AWS) uchraydi. Alohida akkaunt cookies faylini konteynerga ulang va `COOKIES_FILE` ga yo'lini yozing. Asosiy akkauntingizni ishlatmang, bloklanishi mumkin.
+- **"YouTube server IP'sini cheklagan"** (`Sign in to confirm you're not a bot`, 429): Render/AWS kabi data-markaz IP'larida uchraydi. Ikki yechim bor, birga yoki alohida ishlatish mumkin:
+  - **Proxy** (tavsiya etiladi, Render'da cookie muddati tez tugaydi): residential/datacenter HTTP yoki SOCKS5 proxy oling, `.env` dagi `PROXY_URL` ga yozing, masalan `http://user:pass@host:port` yoki `socks5://host:port`. Bot shu orqali faqat YouTube'ga ulanadi (Telegram API'ga emas).
+  - **Cookies**: alohida akkaunt cookies faylini konteynerga ulang va `COOKIES_FILE` ga yo'lini yozing. Asosiy akkauntingizni ishlatmang, bloklanishi mumkin.
 - **Hamma video birdan ishlamay qoldi**: YouTube o'zgargan, yt-dlp ni yangilang: `docker compose build --no-cache --pull && docker compose up -d`
 
 ## Test
