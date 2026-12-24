@@ -14,7 +14,9 @@ from aiogram.client.telegram import TelegramAPIServer
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.methods import GetMe
-from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import (
+    BotCommand, BotCommandScopeChat, CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message,
+)
 from aiohttp import web
 from yt_dlp.utils import DownloadError
 
@@ -24,6 +26,12 @@ from .retry import RetryConnect
 log = logging.getLogger("bot")
 HELP = "👋 YouTube havolasini yuboring, video yoki audiosini qaytaraman.\n🚫 Reklama yo'q, majburiy obuna yo'q."
 
+COMMANDS = [BotCommand(command="start", description="Botdan qanday foydalanish")]
+ADMIN_COMMANDS = [BotCommand(command="cookies", description="🍪 YouTube akkaunti holati")]
+ADMIN_HELP = (
+    "\n\n🔧 Admin:\n/cookies - YouTube akkaunti ishlayaptimi\n"
+    "cookies.txt faylini yuborsangiz, tekshirib o'rnataman"
+)
 COOKIE_DEAD = (
     "🍪 YouTube akkaunti ulanmagan yoki cookie eskirgan, yuklash ishlamasligi mumkin.\n\n"
     "Serverda ./login ni ishga tushirib, akkauntga qayta kiring yoki yangi cookies.txt faylini shu yerga yuboring."
@@ -140,6 +148,16 @@ class CookieWatch:
             await asyncio.sleep(self.cfg.check_hours * 3600)
 
 
+async def show_commands(bot: Bot, admin: int) -> None:
+    """Telegramdagi "/" ro'yxati. Admin buyruqlari faqat admin bilan chatda ko'rinadi."""
+    try:
+        await bot.set_my_commands(COMMANDS)
+        if admin:
+            await bot.set_my_commands(COMMANDS + ADMIN_COMMANDS, scope=BotCommandScopeChat(chat_id=admin))
+    except TelegramAPIError as error:  # admin botga hali /start bosmagan bo'lishi mumkin
+        log.warning("Buyruqlar ro'yxati o'rnatilmadi: %s", error)
+
+
 def build(cfg: config.Config) -> Dispatcher:
     dp = Dispatcher()
     slots = asyncio.Semaphore(cfg.workers)
@@ -153,12 +171,21 @@ def build(cfg: config.Config) -> Dispatcher:
         dp.message.filter(allowed)
         dp.callback_query.filter(allowed)
 
-    @dp.message(CommandStart())
-    async def start(message: Message) -> None:
-        await message.answer(HELP)
+    admin = cfg.admin if cfg.cookies else 0
 
-    if cfg.cookies and cfg.admin:
-        is_admin = (F.from_user.id == cfg.admin) & (F.chat.type == "private")
+    @dp.startup()
+    async def commands(bot: Bot) -> None:
+        await show_commands(bot, admin)
+
+    @dp.message(CommandStart())
+    async def start(message: Message, bot: Bot) -> None:
+        is_admin_chat = bool(admin) and message.chat.id == message.from_user.id == admin
+        await message.answer(HELP + (ADMIN_HELP if is_admin_chat else ""))
+        if is_admin_chat:
+            await show_commands(bot, admin)
+
+    if admin:
+        is_admin = (F.from_user.id == admin) & (F.chat.type == "private")
         tasks: set[asyncio.Task] = set()
 
         @dp.startup()

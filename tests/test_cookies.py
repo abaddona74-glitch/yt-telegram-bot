@@ -5,7 +5,7 @@ from dataclasses import replace
 from datetime import datetime
 
 import pytest
-from aiogram.methods import SendMessage
+from aiogram.methods import SendMessage, SetMyCommands
 from aiogram.types import Chat, Document, Message, Update, User
 
 from bot import __main__ as app, cookies as jar, downloader as dl
@@ -161,3 +161,24 @@ def test_admin_is_told_once_about_dead_cookie(monkeypatch, tmp_path):
         return [c for c in bot.calls if isinstance(c, SendMessage) and c.chat_id == 99]
 
     assert len(asyncio.run(run())) == 1
+
+
+def text_update(user, text):
+    return Update(update_id=1, message=Message(
+        message_id=9, date=datetime.now(), chat=Chat(id=user, type="private"),
+        from_user=User(id=user, is_bot=False, first_name="M"), text=text))
+
+
+def test_only_admin_sees_admin_commands(tmp_path):
+    async def run(user):
+        bot = FakeBot()
+        dp = app.build(replace(cfg(), cookies=str(tmp_path / "c.txt"), admin=ADMIN))
+        await dp.feed_update(bot, text_update(user, "/start"))
+        return bot.calls
+
+    stranger, admin = asyncio.run(run(6)), asyncio.run(run(ADMIN))
+    assert "/cookies" not in stranger[0].text and "/cookies" in admin[0].text
+    assert not any(isinstance(c, SetMyCommands) for c in stranger)
+    for call in (c for c in admin if isinstance(c, SetMyCommands)):
+        assert ("cookies" in [c.command for c in call.commands]) == (call.scope is not None)
+        assert call.scope is None or call.scope.chat_id == ADMIN
