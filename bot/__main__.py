@@ -11,18 +11,33 @@ from pathlib import Path
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.telegram import TelegramAPIServer
-from aiogram.exceptions import TelegramBadRequest
-from aiogram.filters import CommandStart
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
+from aiogram.filters import Command, CommandStart
 from aiogram.methods import GetMe
 from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from aiohttp import web
 from yt_dlp.utils import DownloadError
 
-from . import config, downloader as dl
+from . import config, cookies as jar, downloader as dl
 from .retry import RetryConnect
 
 log = logging.getLogger("bot")
 HELP = "👋 YouTube havolasini yuboring, video yoki audiosini qaytaraman.\n🚫 Reklama yo'q, majburiy obuna yo'q."
+
+COOKIE_DEAD = (
+    "🍪 YouTube akkaunti ulanmagan yoki cookie eskirgan, yuklash ishlamasligi mumkin.\n\n"
+    "Serverda ./login ni ishga tushirib, akkauntga qayta kiring yoki yangi cookies.txt faylini shu yerga yuboring."
+)
+COOKIE_STATES = {
+    jar.OK: "✅ Cookie ishlayapti.",
+    jar.DEAD: COOKIE_DEAD,
+    jar.UNKNOWN: "⚠️ Tekshirib bo'lmadi (tarmoq yoki YouTube xatosi). Keyinroq urinib ko'ring.",
+}
+COOKIE_REPLACED = {
+    jar.OK: "✅ Yangi cookie qo'yildi va ishlayapti.",
+    jar.DEAD: "❌ Bu cookie ishlamaydi (YouTube'ga kirilmagan yoki eskirgan). Eskisi joyida qoldi.",
+    jar.UNKNOWN: "⚠️ Tekshirib bo'lmadi, eskisi joyida qoldi. Keyinroq qayta yuboring.",
+}
 
 
 class CompatSession(AiohttpSession):
@@ -83,21 +98,98 @@ class DailyLimit:
         self.used[user] += 1
 
 
+class CookieWatch:
+    """Cookie o'lsa, adminga bir marta yozadi. Tuzalgach, yana kuzatadi."""
+
+    def __init__(self, cfg: config.Config, slots: asyncio.Semaphore) -> None:
+        self.cfg, self.slots, self.alerted = cfg, slots, False
+
+    async def dead(self, bot: Bot) -> None:
+        if self.alerted or not self.cfg.admin:
+            return
+        self.alerted = True
+        try:
+            await bot.send_message(self.cfg.admin, COOKIE_DEAD)
+        except TelegramAPIError as error:  # masalan, admin botga /start bosmagan
+            self.alerted = False
+            log.warning("Adminga yozib bo'lmadi: %s", error)
+
+    async def check(self, bot: Bot) -> str:
+        async with self.slots:  # yuklash bilan bir vaqtda ishlab, xotirani to'ldirmasin
+            state = await asyncio.to_thread(jar.check, self.cfg.cookies, self.cfg.proxy)
+        log.info("Cookie holati: %s", state)
+        if state == jar.OK:
+            self.alerted = False
+        elif state == jar.DEAD:
+            await self.dead(bot)
+        return state
+
+    async def replace(self, text: str) -> str:
+        async with self.slots:
+            state = await asyncio.to_thread(jar.replace, self.cfg.cookies, text, self.cfg.proxy)
+        if state == jar.OK:
+            self.alerted = False
+        return state
+
+    async def run(self, bot: Bot) -> None:
+        while True:
+            try:
+                await self.check(bot)
+            except Exception:
+                log.exception("Cookie tekshiruvida xato")
+            await asyncio.sleep(self.cfg.check_hours * 3600)
+
+
 def build(cfg: config.Config) -> Dispatcher:
     dp = Dispatcher()
     slots = asyncio.Semaphore(cfg.workers)
+    watch = CookieWatch(cfg, slots)
     busy: set[int] = set()  # yuklayotgan va navbatda turganlar
     daily = DailyLimit(cfg.daily_limit, cfg.unlimited_users)
     cache: OrderedDict[str, tuple[str, float]] = OrderedDict()  # "kind:id" -> (file_id, oxirgi yuborilgan vaqti)
 
     if cfg.allowed_users:
-        allowed = F.from_user.id.in_(cfg.allowed_users)
+        allowed = F.from_user.id.in_(cfg.allowed_users | {cfg.admin})
         dp.message.filter(allowed)
         dp.callback_query.filter(allowed)
 
     @dp.message(CommandStart())
     async def start(message: Message) -> None:
         await message.answer(HELP)
+
+    if cfg.cookies and cfg.admin:
+        is_admin = (F.from_user.id == cfg.admin) & (F.chat.type == "private")
+        tasks: set[asyncio.Task] = set()
+
+        @dp.startup()
+        async def start_watch(bot: Bot) -> None:
+            tasks.add(asyncio.create_task(watch.run(bot)))
+
+        @dp.shutdown()
+        async def stop_watch() -> None:
+            for task in tasks:
+                task.cancel()
+
+        @dp.message(is_admin, Command("cookies"))
+        async def cookie_status(message: Message, bot: Bot) -> None:
+            status = await message.answer("⏳ Tekshiryapman...")
+            watch.alerted = True  # javob shu yerda chiqadi, alohida ogohlantirish kerak emas
+            state = await watch.check(bot)
+            await status.edit_text(COOKIE_STATES[state])
+
+        @dp.message(is_admin, F.document.file_name.lower().endswith(".txt"))
+        async def cookie_file(message: Message, bot: Bot) -> None:
+            if (message.document.file_size or 0) > 1024 * 1024:
+                await message.answer("📦 Fayl juda katta, bu cookies.txt emas.")
+                return
+            data = await bot.download(message.document)
+            status = await message.answer("⏳ Tekshiryapman...")
+            try:
+                await message.delete()  # cookie chatda qolmasin
+            except TelegramBadRequest:
+                log.warning("Cookie xabarini o'chirib bo'lmadi")
+            state = await watch.replace(data.read().decode("utf-8", "replace"))
+            await status.edit_text(COOKIE_REPLACED[state])
 
     @dp.message(F.text)
     async def link(message: Message) -> None:
@@ -173,6 +265,8 @@ def build(cfg: config.Config) -> Dispatcher:
             except DownloadError as error:
                 log.warning("yt-dlp %s: %s", key, error)
                 await status.edit_text(explain(error))
+                if cfg.cookies and jar.is_dead(str(error)):
+                    await watch.dead(query.bot)
             except Exception:
                 log.exception("Kutilmagan xato: %s", key)
                 await status.edit_text("⚠️ Xatolik yuz berdi, qayta urinib ko'ring.")

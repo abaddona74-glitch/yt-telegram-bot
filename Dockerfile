@@ -6,7 +6,8 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY bot ./bot
-RUN useradd -m app
+# Volume shu papkaning egasini oladi: bot cookie'ni o'zi yangilaydi
+RUN useradd -m -u 1000 app && install -d -o app -g app -m 700 /data
 USER app
 ENV PYTHONUNBUFFERED=1
 CMD ["python", "-m", "bot"]

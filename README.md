@@ -27,6 +27,21 @@ Domen, port yoki webhook kerak emas (long polling).
 
 Tekin tarif: 512 MB RAM, 0.1 CPU, oyiga 750 soat (bitta servisga yetadi) va 5 GB chiquvchi trafik. Bir token bilan ikki joyda bot yurgizmang: Telegram `Conflict` xatosini beradi.
 
+## YouTube akkauntini ulash
+
+YouTube server IP'siga ishonmasa, bot akkaunt orqali yuklaydi. Alohida akkaunt oching: asosiysi cheklanib qolishi mumkin.
+
+```bash
+./login
+```
+
+Skript serverdagi Firefox'ni yoqadi, uni kompyuteringizda SSH tunnel orqali ochib, YouTube'ga kirasiz. Eksport va fayl ko'chirish kerak emas.
+
+- YouTube cookie'ni yangilasa, bot yangisini o'zi saqlaydi.
+- `.env` da `ADMIN_ID` bo'lsa, bot cookie'ni har 6 soatda (`COOKIE_CHECK_HOURS`) tekshiradi va eskirsa sizga yozadi. `/cookies` hozirgi holatni ko'rsatadi.
+- Zaxira yo'l: yangi `cookies.txt` faylini botga yuboring. Bot uni tekshiradi, ishlasa qo'yadi va xabarni o'chiradi. Faqat `ADMIN_ID` dan qabul qiladi.
+- Render'da `./login` yo'q: cookie faylini Secret File qilib qo'shing va `COOKIES_FILE` ga yo'lini yozing.
+
 ## 50 MB dan katta fayllar
 
 Oddiy Bot API 50 MB gacha fayl yuboradi. 2 GB gacha oshirish uchun [my.telegram.org](https://my.telegram.org) dan `api_id` va `api_hash` oling, `.env` dagi `TELEGRAM_*` qatorlarini oching va:
@@ -39,7 +54,7 @@ docker compose --profile big up -d --build
 
 - **"YouTube server IP'sini cheklagan"** (`Sign in to confirm you're not a bot`, 429): Render/AWS kabi data-markaz IP'larida uchraydi. Ikki yechim bor, birga yoki alohida ishlatish mumkin:
   - **Proxy** (tavsiya etiladi, Render'da cookie muddati tez tugaydi): residential/datacenter HTTP yoki SOCKS5 proxy oling, `.env` dagi `PROXY_URL` ga yozing, masalan `http://user:pass@host:port` yoki `socks5://host:port`. Bot shu orqali faqat YouTube'ga ulanadi (Telegram API'ga emas).
-  - **Cookies**: alohida akkaunt cookies faylini konteynerga ulang va `COOKIES_FILE` ga yo'lini yozing. Asosiy akkauntingizni ishlatmang, bloklanishi mumkin.
+  - **Akkaunt ulash**: pastdagi bo'limga qarang.
 - **Hamma video birdan ishlamay qoldi**: YouTube o'zgargan, yt-dlp ni yangilang: `docker compose build --no-cache --pull && docker compose up -d`
 
 ## Test

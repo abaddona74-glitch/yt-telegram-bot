@@ -1,12 +1,13 @@
 """yt-dlp ustidagi yupqa qatlam. Funksiyalar bloklaydi: asyncio.to_thread orqali chaqiring."""
 import logging
 import re
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from yt_dlp import YoutubeDL
+
+from . import cookies as jar
 
 log = logging.getLogger("yt-dlp")
 AUDIO = "audio"
@@ -101,12 +102,23 @@ def download(
     cookies: str | None, proxy: str | None = None,
 ) -> Media:
     limit = max_mb * 1024 * 1024
-    if cookies:
-        # yt-dlp cookiejar'ni yopilganda qayta yozadi; Render Secret File esa read-only,
-        # shu sababli yozib bo'ladigan nusxani har yuklash uchun alohida tmp papkaga ko'chiramiz.
-        writable_cookies = folder / "cookies.txt"
-        shutil.copyfile(cookies, writable_cookies)
-        cookies = str(writable_cookies)
+    if not cookies or not Path(cookies).is_file():  # akkaunt hali ulanmagan bo'lishi mumkin
+        return _download(video_id, kind, folder, limit, max_mb, max_duration, None, proxy)
+    # yt-dlp cookie faylini yopilganda qayta yozadi. Har yuklash o'z nusxasi bilan ishlaydi,
+    # YouTube yangilagan cookie esa oxirida asosiy faylga qaytadi.
+    before = Path(cookies).read_text("utf-8")
+    used = folder / "cookies.txt"
+    used.write_text(before, "utf-8")
+    try:
+        return _download(video_id, kind, folder, limit, max_mb, max_duration, str(used), proxy)
+    finally:
+        jar.keep_fresh(cookies, before, used)
+
+
+def _download(
+    video_id: str, kind: str, folder: Path, limit: int, max_mb: int, max_duration: int,
+    cookies: str | None, proxy: str | None,
+) -> Media:
     with YoutubeDL(options(kind, folder, max_mb, cookies, proxy)) as ydl:
         info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
         if info.get("is_live") or info.get("live_status") == "is_upcoming":

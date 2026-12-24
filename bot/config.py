@@ -16,6 +16,8 @@ class Config:
     max_queue: int = 10
     unlimited_users: frozenset[int] = frozenset()
     cache_hours: int = 0  # 0 = muddatsiz
+    admin: int = 0  # cookie haqidagi xabarlar shu ID ga boradi, 0 = o'chiq
+    check_hours: float = 6
 
 
 def _ids(name: str) -> frozenset[int]:
@@ -41,4 +43,6 @@ def load() -> Config:
         max_queue=int(os.getenv("MAX_QUEUE") or 10),
         unlimited_users=_ids("UNLIMITED_USERS"),
         cache_hours=int(os.getenv("CACHE_HOURS") or 0),
+        admin=int(os.getenv("ADMIN_ID") or 0),
+        check_hours=float(os.getenv("COOKIE_CHECK_HOURS") or 6),
     )
