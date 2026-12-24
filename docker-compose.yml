@@ -1,7 +1,6 @@
 services:
   bot:
     build: .
-    image: yt-telegram-bot
     restart: unless-stopped
     init: true
     env_file: .env
@@ -9,34 +8,7 @@ services:
       COOKIES_FILE: /data/cookies.txt
     volumes:
       - data:/data
-
-  # Akkauntni ulash uchun brauzer. Faqat ./login paytida yonadi, internetdan ko'rinmaydi
-  login:
-    image: jlesage/firefox:latest
-    profiles: [login]
-    init: false
-    shm_size: 256m
-    ports:
-      - "127.0.0.1:5800:5800"
-    environment:
-      USER_ID: "1000"
-      GROUP_ID: "1000"
-      FF_OPEN_URL: https://www.youtube.com
-    volumes:
-      - firefox:/config
-
-  # ./login oxirida: Firefox'dagi YouTube cookie'sini tekshirib, botga beradi
-  connect:
-    image: yt-telegram-bot
-    pull_policy: never
-    profiles: [login]
-    env_file: .env
-    environment:
-      COOKIES_FILE: /data/cookies.txt
-    command: [python, -m, bot.cookies, /firefox/profile]
-    volumes:
-      - data:/data
-      - firefox:/firefox:ro
+    shm_size: 256m # /login paytidagi Firefox uchun
 
   # 50 MB dan katta fayllar uchun: docker compose --profile big up -d
   telegram-api:
@@ -52,5 +24,4 @@ services:
 
 volumes:
   data:
-  firefox:
   telegram-api:

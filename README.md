@@ -31,16 +31,12 @@ Tekin tarif: 512 MB RAM, 0.1 CPU, oyiga 750 soat (bitta servisga yetadi) va 5 GB
 
 YouTube server IP'siga ishonmasa, bot akkaunt orqali yuklaydi. Alohida akkaunt oching: asosiysi cheklanib qolishi mumkin.
 
-```bash
-./login
-```
-
-Skript serverdagi Firefox'ni yoqadi, uni kompyuteringizda SSH tunnel orqali ochib, YouTube'ga kirasiz. Eksport va fayl ko'chirish kerak emas.
+Botga `/login` yuboring (faqat `ADMIN_ID` uchun). Bot serverda Firefox'ni yoqadi va 30 daqiqalik maxfiy havola beradi. Telefonda ochib, YouTube'ga kirasiz, cookie'ni bot o'zi oladi va brauzerni yopadi. Havola Cloudflare tunnel orqali ishlaydi, serverda port ochish shart emas.
 
 - YouTube cookie'ni yangilasa, bot yangisini o'zi saqlaydi.
 - `.env` da `ADMIN_ID` bo'lsa, bot cookie'ni har 6 soatda (`COOKIE_CHECK_HOURS`) tekshiradi va eskirsa sizga yozadi. `/cookies` hozirgi holatni ko'rsatadi.
 - Zaxira yo'l: yangi `cookies.txt` faylini botga yuboring. Bot uni tekshiradi, ishlasa qo'yadi va xabarni o'chiradi. Faqat `ADMIN_ID` dan qabul qiladi.
-- Render'da `./login` yo'q: cookie faylini Secret File qilib qo'shing va `COOKIES_FILE` ga yo'lini yozing.
+- Render'ning tekin tarifida `/login` ga xotira yetmaydi: cookie faylini Secret File qilib qo'shing va `COOKIES_FILE` ga yo'lini yozing.
 
 ## 50 MB dan katta fayllar
 

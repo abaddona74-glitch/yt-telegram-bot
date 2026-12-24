@@ -20,26 +20,40 @@ from aiogram.types import (
 from aiohttp import web
 from yt_dlp.utils import DownloadError
 
-from . import config, cookies as jar, downloader as dl
+from . import config, cookies as jar, downloader as dl, login
 from .retry import RetryConnect
 
 log = logging.getLogger("bot")
 HELP = "👋 YouTube havolasini yuboring, video yoki audiosini qaytaraman.\n🚫 Reklama yo'q, majburiy obuna yo'q."
 
 COMMANDS = [BotCommand(command="start", description="Botdan qanday foydalanish")]
-ADMIN_COMMANDS = [BotCommand(command="cookies", description="🍪 YouTube akkaunti holati")]
+ADMIN_COMMANDS = [
+    BotCommand(command="login", description="🔑 YouTube akkauntini ulash"),
+    BotCommand(command="cookies", description="🍪 YouTube akkaunti holati"),
+]
 ADMIN_HELP = (
-    "\n\n🔧 Admin:\n/cookies - YouTube akkaunti ishlayaptimi\n"
+    "\n\n🔧 Admin:\n/login - YouTube akkauntini ulash\n/cookies - YouTube akkaunti ishlayaptimi\n"
     "cookies.txt faylini yuborsangiz, tekshirib o'rnataman"
 )
 COOKIE_DEAD = (
     "🍪 YouTube akkaunti ulanmagan yoki cookie eskirgan, yuklash ishlamasligi mumkin.\n\n"
-    "Serverda ./login ni ishga tushirib, akkauntga qayta kiring yoki yangi cookies.txt faylini shu yerga yuboring."
+    "/login ni bosib, akkauntga kiring yoki yangi cookies.txt faylini shu yerga yuboring."
 )
 COOKIE_STATES = {
     jar.OK: "✅ Cookie ishlayapti.",
     jar.DEAD: COOKIE_DEAD,
     jar.UNKNOWN: "⚠️ Tekshirib bo'lmadi (tarmoq yoki YouTube xatosi). Keyinroq urinib ko'ring.",
+}
+LOGIN_OPEN = (
+    "🔑 Havola tayyor. Kirganingizda yoki 30 daqiqadan keyin o'zi yopiladi.\n\n"
+    "Unda serverdagi brauzer ochiladi. YouTube'ga ALOHIDA akkaunt bilan kiring, asosiysi bilan emas. "
+    "Kirganingizdan keyin qolganini o'zim qilaman.\n\n"
+    "Havolani hech kimga bermang."
+)
+LOGIN_DONE = {
+    jar.OK: "✅ Akkaunt ulandi va ishlayapti.",
+    jar.DEAD: "❌ Kirdingiz, lekin YouTube bu sessiyani serverda qabul qilmadi. Birozdan keyin qayta urining.",
+    jar.UNKNOWN: "⚠️ Akkaunt ulandi, lekin tekshirib bo'lmadi. Video yuborib ko'ring yoki keyinroq /cookies ni bosing.",
 }
 COOKIE_REPLACED = {
     jar.OK: "✅ Yangi cookie qo'yildi va ishlayapti.",
@@ -111,6 +125,7 @@ class CookieWatch:
 
     def __init__(self, cfg: config.Config, slots: asyncio.Semaphore) -> None:
         self.cfg, self.slots, self.alerted = cfg, slots, False
+        self.cancelled: asyncio.Event | None = None  # /login ketayotgan bo'lsa
 
     async def dead(self, bot: Bot) -> None:
         if self.alerted or not self.cfg.admin:
@@ -138,6 +153,33 @@ class CookieWatch:
         if state == jar.OK:
             self.alerted = False
         return state
+
+    async def login(self, status: Message) -> None:
+        """Yuklashlar to'xtab turadi: kuchsiz serverda brauzer bilan birga xotiraga sig'maydi."""
+        taken = 0
+        try:
+            for _ in range(self.cfg.workers):
+                await self.slots.acquire()
+                taken += 1
+            async with login.Session() as session:
+                await status.edit_text(LOGIN_OPEN, reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="🌐 YouTube'ga kirish", url=session.url)],
+                    [InlineKeyboardButton(text="✖️ Bekor qilish", callback_data="login:cancel")],
+                ]))
+                text = await session.wait(self.cancelled)
+            await status.edit_text("⏳ Kirdingiz. Tekshiryapman...")
+            state = await asyncio.to_thread(jar.replace, self.cfg.cookies, text, self.cfg.proxy, True)
+            self.alerted = state == jar.DEAD
+            await status.edit_text(LOGIN_DONE[state])
+        except login.LoginError as error:
+            await status.edit_text(str(error))
+        except Exception:
+            log.exception("/login xatosi")
+            await status.edit_text("⚠️ Xatolik yuz berdi, qayta urinib ko'ring.")
+        finally:
+            self.cancelled = None
+            for _ in range(taken):
+                self.slots.release()
 
     async def run(self, bot: Bot) -> None:
         while True:
@@ -194,8 +236,10 @@ def build(cfg: config.Config) -> Dispatcher:
 
         @dp.shutdown()
         async def stop_watch() -> None:
-            for task in tasks:
+            running = list(tasks)
+            for task in running:
                 task.cancel()
+            await asyncio.gather(*running, return_exceptions=True)  # brauzer va tunnel ham yopilsin
 
         @dp.message(is_admin, Command("cookies"))
         async def cookie_status(message: Message, bot: Bot) -> None:
@@ -203,6 +247,25 @@ def build(cfg: config.Config) -> Dispatcher:
             watch.alerted = True  # javob shu yerda chiqadi, alohida ogohlantirish kerak emas
             state = await watch.check(bot)
             await status.edit_text(COOKIE_STATES[state])
+
+        @dp.message(is_admin, Command("login"))
+        async def start_login(message: Message) -> None:
+            if watch.cancelled:
+                await message.answer("⏳ Kirish allaqachon ochiq, yuqoridagi havoladan foydalaning.")
+            elif not login.available():
+                await message.answer("Bu serverda brauzer o'rnatilmagan. cookies.txt faylini yuboring.")
+            else:
+                watch.cancelled = asyncio.Event()
+                status = await message.answer("⏳ Serverda brauzer yoqilyapti, 1-2 daqiqa kuting...")
+                task = asyncio.create_task(watch.login(status))
+                tasks.add(task)
+                task.add_done_callback(tasks.discard)
+
+        @dp.callback_query(F.from_user.id == admin, F.data == "login:cancel")
+        async def cancel_login(query: CallbackQuery) -> None:
+            if watch.cancelled:
+                watch.cancelled.set()
+            await query.answer()
 
         @dp.message(is_admin, F.document.file_name.lower().endswith(".txt"))
         async def cookie_file(message: Message, bot: Bot) -> None:

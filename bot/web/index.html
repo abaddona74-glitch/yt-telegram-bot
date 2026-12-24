@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="uz">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<meta name="referrer" content="no-referrer">
+<title>YouTube'ga kirish</title>
+<style>
+  * { box-sizing: border-box }
+  html, body { height: 100%; margin: 0 }
+  body { display: flex; flex-direction: column; background: #16181d; color: #eceef2; font: 16px/1.4 system-ui, sans-serif }
+  #status { padding: 8px 12px; font-size: 14px }
+  #screen { flex: 1; min-height: 0; overflow: hidden }
+  form, #keys { display: flex; gap: 8px; padding: 8px 12px 0 }
+  #keys { padding-bottom: 12px }
+  input { flex: 1; min-width: 0; font-size: 16px; padding: 10px 12px; border: 1px solid #4a5060; border-radius: 8px; background: #22262e; color: inherit }
+  button { font-size: 15px; min-height: 44px; padding: 0 12px; border: 0; border-radius: 8px; background: #353b47; color: inherit }
+  form button:last-child { background: #2f6fed }
+  #keys button { flex: 1 }
+  :focus-visible { outline: 2px solid #8ab4ff; outline-offset: 2px }
+</style>
+<div id="status" role="status">Ulanmoqda...</div>
+<div id="screen"></div>
+<form autocomplete="off">
+  <input id="text" type="password" placeholder="Matnni shu yerga yozing" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Yuboriladigan matn">
+  <button type="button" id="eye" aria-label="Matnni ko'rsatish">👁</button>
+  <button>Yozish</button>
+</form>
+<div id="keys">
+  <button data-key="65288">⌫ O'chirish</button>
+  <button data-key="65289">Tab</button>
+  <button data-key="65293">Enter</button>
+</div>
+<script type="module">
+  import RFB from "./novnc/core/rfb.js";
+  const status = document.getElementById("status");
+  const text = document.getElementById("text");
+  const url = new URL("ws", location.href);
+  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  let rfb;
+  function connect() {
+    rfb = new RFB(document.getElementById("screen"), url.href);
+    rfb.scaleViewport = true;
+    rfb.showDotCursor = true;
+    rfb.focusOnClick = false;
+    rfb.addEventListener("connect", () => { status.textContent = "Maydonni bosing, matnni pastda yozib, \"Yozish\"ni bosing. Kirganingizdan keyin bot o'zi davom etadi."; });
+    rfb.addEventListener("disconnect", async () => {
+      const alive = await fetch("ping", { cache: "no-store" }).then(r => r.ok, () => false);
+      if (alive) { status.textContent = "Aloqa uzildi, qayta ulanmoqda..."; setTimeout(connect, 1500); }
+      else status.textContent = "Tugadi. Telegram'ga qayting, natija botda.";
+    });
+  }
+  connect();
+  // Belgilarni X11 kodlari bilan yuboramiz: telefon klaviaturasi keydown bermaydi
+  const keysym = c => { const p = c.codePointAt(0); return p < 256 ? p : 0x1000000 + p; };
+  document.querySelector("form").addEventListener("submit", e => {
+    e.preventDefault();
+    for (const c of text.value) rfb.sendKey(keysym(c));
+    text.value = "";
+  });
+  document.getElementById("eye").addEventListener("click", () => { text.type = text.type === "password" ? "text" : "password"; });
+  for (const b of document.querySelectorAll("[data-key]"))
+    b.addEventListener("click", () => rfb.sendKey(Number(b.dataset.key)));
+</script>
+</html>

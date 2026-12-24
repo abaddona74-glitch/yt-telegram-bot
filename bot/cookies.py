@@ -4,7 +4,6 @@ import logging
 import os
 import shutil
 import sqlite3
-import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -110,8 +109,10 @@ def check(path: str, proxy: str | None = None) -> str:
     return UNKNOWN if failed else OK
 
 
-def replace(path: str, text: str, proxy: str | None = None) -> str:
-    """Yangi cookie'ni avval tekshiradi, ishlasagina eskisining o'rniga qo'yadi."""
+def replace(path: str, text: str, proxy: str | None = None, trust: bool = False) -> str:
+    """Yangi cookie'ni avval tekshiradi, ishlasagina eskisining o'rniga qo'yadi.
+
+    trust: hozirgina kirilgan sessiya, shuning uchun tekshirib bo'lmasa ham qo'yiladi."""
     text = clean(text)
     if not logged_in(text):
         return DEAD
@@ -119,7 +120,7 @@ def replace(path: str, text: str, proxy: str | None = None) -> str:
         candidate = Path(tmp) / "new.txt"
         candidate.write_text(text, "utf-8")
         state = check(str(candidate), proxy)
-        if state == OK:
+        if state == OK or (trust and state == UNKNOWN):
             save(path, candidate.read_text("utf-8"))  # tekshiruvda yangilangan bo'lishi mumkin
     return state
 
@@ -141,28 +142,3 @@ def from_firefox(profile: str) -> str:
         file = Path(tmp) / "all.txt"
         jar.save(str(file), ignore_discard=True, ignore_expires=True)
         return clean(file.read_text("utf-8"))
-
-
-def main() -> int:
-    """./login shu yerga keladi: python -m bot.cookies <firefox profili>"""
-    target = os.environ["COOKIES_FILE"]
-    try:
-        text = from_firefox(sys.argv[1])
-    except FileNotFoundError:
-        text = ""
-    if not logged_in(text):
-        print("❌ YouTube'ga kirilmagan. ./login ni qayta ishga tushiring.")
-        return 1
-    state = replace(target, text, os.getenv("PROXY_URL", "").strip() or None)
-    if state == OK:
-        print("✅ Akkaunt ulandi, cookie ishlayapti.")
-        return 0
-    if state == DEAD:
-        print("❌ YouTube bu sessiyani qabul qilmadi. Eski cookie joyida qoldi.")
-    else:
-        print("⚠️ Tekshirib bo'lmadi (tarmoq yoki YouTube xatosi). Birozdan keyin qayta urining.")
-    return 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
