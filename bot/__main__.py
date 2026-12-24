@@ -19,6 +19,7 @@ from aiohttp import web
 from yt_dlp.utils import DownloadError
 
 from . import config, downloader as dl
+from .retry import RetryConnect
 
 log = logging.getLogger("bot")
 HELP = "👋 YouTube havolasini yuboring, video yoki audiosini qaytaraman.\n🚫 Reklama yo'q, majburiy obuna yo'q."
@@ -210,6 +211,7 @@ async def main() -> None:
         session = CompatSession(timeout=1800, api=TelegramAPIServer.from_base(cfg.api_url))
     else:
         session = AiohttpSession(timeout=1800)
+    session.middleware(RetryConnect())
     bot = Bot(cfg.token, session=session)
     port = os.getenv("PORT")
     runner = await serve_health(int(port)) if port else None
